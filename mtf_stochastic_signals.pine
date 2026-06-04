@@ -1,0 +1,88 @@
+//@version=6
+indicator(title="Multi-Timeframe Stochastic Signals v4.2", shorttitle="MTF Stoch Pro", overlay=false, scale=scale.right, max_bars_back=1000)
+
+// ── Настройки ──
+timeframe_input = input.timeframe("15", "Таймфрейм для MTF стохастиков")
+
+periodK2 = input.int(70, "Длина %K (Средний)", minval=1)
+smoothK2 = input.int(40, "Сглаживание %K (Средний)", minval=1)
+
+periodK3 = input.int(15, "Длина %K (Быстрый)", minval=1)
+smoothK3 = input.int(15, "Сглаживание %K (Быстрый)", minval=1)
+
+color_lookback = input.int(15, "Период lookback для цвета линий", minval=2)
+
+// ── Расчёты ──
+// ВАЖНО: k2/k3 берутся со СТАРШЕГО ТФ через request.security и внутри одной
+// HTF-свечи держатся постоянными. Поэтому сравнение "падает/растёт" нельзя
+// делать через k2[1] (соседний бар ГРАФИКА) — на ТФ ниже 15m k2 == k2[1]
+// почти всегда, и сигналы STRONG BUY/SELL не появляются.
+// Решение: возвращаем из функции пару [значение, значение на пред. HTF-баре].
+stoch_medium_tf() =>
+    k = ta.sma(ta.stoch(close, high, low, periodK2), smoothK2)
+    [k, k[1]]
+
+stoch_fast_tf() =>
+    k = ta.sma(ta.stoch(close, high, low, periodK3), smoothK3)
+    [k, k[1]]
+
+// Быстрый стохастик на ТЕКУЩЕМ ТФ
+stoch_fast_now() => ta.sma(ta.stoch(close, high, low, periodK3), smoothK3)
+
+// MTF-значения + значение на ПРЕДЫДУЩЕМ баре старшего ТФ
+[k2, k2_prev] = request.security(syminfo.tickerid, timeframe_input, stoch_medium_tf(), lookahead=barmerge.lookahead_off)
+[k3, k3_prev] = request.security(syminfo.tickerid, timeframe_input, stoch_fast_tf(),   lookahead=barmerge.lookahead_off)
+
+k3_current = stoch_fast_now()
+
+// Направление HTF-стохастиков: сравниваем соседние БАРЫ СТАРШЕГО ТФ
+k2_falling = k2 < k2_prev
+k3_falling = k3 < k3_prev
+k2_up      = k2 > k2_prev
+k3_up      = k3 > k3_prev
+
+// ── Основные сигналы ──
+strong_buy_condition  = k2 < 50 and k3 < 50 and k2_falling and k3_falling and ta.crossunder(k3_current, 30)
+strong_sell_condition = k2 > 50 and k3 > 50 and k2_up      and k3_up      and ta.crossover(k3_current, 70)
+
+// ── НОВЫЕ СИГНАЛЫ (Дивергенция) ──
+yellow_signal = k2 < 50 and k3 > 70 and k3_current > 70 and ta.crossover(k3_current, 70)
+purple_signal = k2 > 50 and k3 < 30 and k3_current < 30 and ta.crossunder(k3_current, 30)
+
+// ── Цвета линий ──
+k2_rising_color = k2 > k2[color_lookback]
+k3_rising_color = k3 > k3[color_lookback]
+
+color_k2 = k2_rising_color ? color.new(color.purple, 0) : color.new(color.yellow, 0)
+color_k3 = k3_rising_color ? color.red : color.green
+
+// ── Отрисовка ──
+plot(k2, "Средний %K (MTF)", color=color_k2, linewidth=2)
+plot(k3, "Быстрый %K (MTF)", color=color_k3, linewidth=2)
+plot(k3_current, "Быстрый %K (Текущий ТФ)", color=color.new(#FF9500, 40), linewidth=1)
+
+// Уровни
+hline(80, "Перекупленность", color=color.yellow, linewidth=1, linestyle=hline.style_solid)
+hline(70, "Зона продажи",    color=color.new(color.red, 70), linewidth=1, linestyle=hline.style_solid)
+hline(50, "Середина",        color=color.gray, linewidth=1, linestyle=hline.style_dashed)
+hline(30, "Зона покупки",    color=color.new(color.lime, 70), linewidth=1, linestyle=hline.style_solid)
+hline(20, "Перепроданность", color=color.fuchsia, linewidth=1, linestyle=hline.style_solid)
+
+// ── СИГНАЛЫ ──
+
+// Основные
+plotshape(strong_buy_condition,  title="STRONG BUY",  location=location.bottom, style=shape.triangleup,   color=color.new(color.lime, 0), size=size.small, text="BUY",  textcolor=color.black)
+plotshape(strong_sell_condition, title="STRONG SELL", location=location.top,    style=shape.triangledown, color=color.new(color.red, 0),  size=size.small, text="SELL", textcolor=color.white)
+
+// Новые дивергенционные
+plotshape(yellow_signal, title="Yellow Signal", location=location.top,
+          style=shape.diamond, color=color.new(color.yellow, 0), size=size.small, text="Y", textcolor=color.black)
+
+plotshape(purple_signal, title="Purple Signal", location=location.bottom,
+          style=shape.diamond, color=color.new(color.fuchsia, 0), size=size.small, text="P", textcolor=color.white)
+
+// ── Алёрты ──
+alertcondition(strong_buy_condition,  "STRONG BUY",  "🚀 STRONG BUY")
+alertcondition(strong_sell_condition, "STRONG SELL", "🔻 STRONG SELL")
+alertcondition(yellow_signal, "Yellow Signal", "⚠️ Жёлтый сигнал: k2 < 50 | k3 и k3_current > 70")
+alertcondition(purple_signal, "Purple Signal", "⚠️ Фиолетовый сигнал: k2 > 50 | k3 и k3_current < 30")
